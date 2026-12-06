@@ -20,14 +20,16 @@ from .llm import LLMConfig, chat, extract_json
 LIMIT_BASES = ["per_claim", "per_person", "per_night", "per_day", "per_month"]
 
 CATEGORY_KEYWORDS: Dict[str, List[str]] = {
-    "Meals": ["meal", "meals", "lunch", "dinner", "breakfast", "food"],
-    "Local Transportation": ["taxi", "local transport", "ground transport", "uber", "mtr", "transportation"],
-    "Accommodation": ["hotel", "accommodation", "lodging"],
-    "Airfare": ["airfare", "air ticket", "air travel", "flight"],
-    "Client Entertainment": ["entertainment"],
-    "Office Supplies": ["office supplies", "stationery"],
-    "Training": ["training", "course", "conference", "seminar"],
-    "Telecommunications": ["mobile phone", "telecommunication", "phone bill", "roaming", "telecom"],
+    "Meals": ["meal", "meals", "lunch", "dinner", "breakfast", "food", "餐费", "餐饮", "午餐", "晚餐", "早餐", "用餐"],
+    "Local Transportation": ["taxi", "local transport", "ground transport", "uber", "mtr", "transportation",
+                             "交通", "市内交通", "出租车", "的士", "打车", "地铁"],
+    "Accommodation": ["hotel", "accommodation", "lodging", "住宿", "酒店"],
+    "Airfare": ["airfare", "air ticket", "air travel", "flight", "机票", "航班"],
+    "Client Entertainment": ["entertainment", "招待", "业务招待", "客户招待", "应酬"],
+    "Office Supplies": ["office supplies", "stationery", "办公用品", "文具"],
+    "Training": ["training", "course", "conference", "seminar", "培训", "会议", "课程"],
+    "Telecommunications": ["mobile phone", "telecommunication", "phone bill", "roaming", "telecom",
+                           "电话费", "话费", "通讯", "手机费"],
 }
 
 VAGUE_TERMS = [

@@ -149,7 +149,12 @@ def page_home():
             st.markdown(
                 "Column names are matched flexibly. Recognised fields: **Claim ID, Employee, Department, Expense Date, "
                 "Submission Date, Category, Amount, Description, Receipt (Y/N), Pre-approved (Y/N), Attendees, Nights, "
-                "Justification**. Only *Category*, *Amount* and *Expense Date* are essential."
+                "Justification**. Only *Category*, *Amount* and *Expense Date* are essential.\n\n"
+                "- Chinese headers work too (类别 / 金额 / 消费日期 / 是否有发票 / 事由 …), and Chinese category names "
+                "such as 午餐费, 出租车, 酒店 are mapped to policy categories.\n"
+                "- Formats: .xlsx, .xls, CSV in UTF-8 or GBK. Only the first sheet is read; headers must be in row 1.\n"
+                "- Dates are read **day-first**: `07/10/2026` = 7 Oct 2026. ISO `2026-10-07` is always safe.\n"
+                "- Yes/No columns accept Y/N, Yes/No, TRUE/FALSE, 1/0, 是/否, 有/无."
             )
             st.download_button("Download CSV template", (SAMPLES / "sample_expenses.csv").read_bytes(), "expense_template.csv")
 

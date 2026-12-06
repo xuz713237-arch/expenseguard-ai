@@ -16,7 +16,7 @@ Open http://localhost:8501 and click **Load sample data** for a demo.
 
 | Page | What it does |
 |---|---|
-| Home & Upload | Upload policy (PDF/TXT) and expense records (CSV/Excel); flexible column matching; sample data |
+| Home & Upload | Upload policy (PDF/TXT) and expense records (.xlsx/.xls/CSV in UTF-8 or GBK); English or Chinese column names; day-first dates; sample data (English + Chinese) |
 | Policy Rules | Policy text → structured JSON rules (LLM or rule-based parser); editable table; subjective-clause detection; JSON import/export |
 | Compliance Review | Each claim → **Approved / Rejected / Manual Review** with reasons. Checks limits (per claim/person/night/day/month), receipts, pre-approval, deadline, prohibited items, weekend, duplicates, split claims, vague descriptions. Manual-review queue with approver decisions; Excel/CSV export |
 | Policy Stress Test | Generates boundary, loophole and exception scenarios (+ optional LLM scenarios), runs them through the same engine, finds inconsistent/unreasonable outcomes, sensitivity of approval rates to limit changes, robustness score |

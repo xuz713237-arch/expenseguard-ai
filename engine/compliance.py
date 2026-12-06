@@ -15,22 +15,33 @@ import pandas as pd
 APPROVED, REJECTED, MANUAL = "Approved", "Rejected", "Manual Review"
 
 COLUMN_SYNONYMS = {
-    "claim_id": ["claim_id", "claim id", "id", "claim no", "claim number", "ref", "reference"],
-    "employee": ["employee", "employee name", "name", "staff", "claimant", "employee_id"],
-    "department": ["department", "dept", "team"],
-    "date": ["date", "expense date", "expense_date", "transaction date", "txn date"],
-    "submission_date": ["submission_date", "submission date", "submitted", "submitted on", "claim date"],
-    "category": ["category", "expense type", "type", "expense category", "expense_type"],
-    "amount": ["amount", "total", "amount (hkd)", "cost", "value", "amount_hkd"],
-    "description": ["description", "details", "purpose", "memo", "remarks", "note"],
-    "receipt": ["receipt", "has_receipt", "receipt attached", "receipt_attached", "has receipt"],
-    "preapproved": ["preapproved", "pre-approved", "pre_approved", "preapproval", "approved in advance"],
-    "attendees": ["attendees", "headcount", "pax", "people", "no. of attendees", "participants"],
-    "nights": ["nights", "no. of nights", "night", "room nights"],
-    "justification": ["justification", "reason", "business reason", "explanation"],
+    "claim_id": ["claim_id", "claim id", "id", "claim no", "claim number", "ref", "reference",
+                 "报销单号", "单号", "编号", "序号", "单据号"],
+    "employee": ["employee", "employee name", "name", "staff", "claimant", "employee_id",
+                 "员工", "员工姓名", "姓名", "报销人", "申请人"],
+    "department": ["department", "dept", "team", "部门", "所属部门"],
+    "submission_date": ["submission_date", "submission date", "submitted", "submitted on", "claim date",
+                        "提交日期", "报销日期", "申请日期", "提交时间"],
+    "date": ["date", "expense date", "expense_date", "transaction date", "txn date",
+             "日期", "消费日期", "发生日期", "费用日期", "交易日期"],
+    "category": ["category", "expense type", "type", "expense category", "expense_type",
+                 "类别", "费用类别", "报销类别", "费用类型", "类型", "科目"],
+    "amount": ["amount", "total", "amount (hkd)", "cost", "value", "amount_hkd",
+               "金额", "报销金额", "总额", "费用金额", "合计"],
+    "description": ["description", "details", "purpose", "memo", "remarks", "note",
+                    "描述", "说明", "事由", "用途", "备注", "摘要", "费用说明"],
+    "receipt": ["receipt", "has_receipt", "receipt attached", "receipt_attached", "has receipt",
+                "收据", "发票", "是否有发票", "是否有收据", "附发票", "票据"],
+    "preapproved": ["preapproved", "pre-approved", "pre_approved", "preapproval", "approved in advance",
+                    "事前审批", "是否事前审批", "预审批", "事先审批"],
+    "attendees": ["attendees", "headcount", "pax", "people", "no. of attendees", "participants",
+                  "人数", "参与人数", "用餐人数"],
+    "nights": ["nights", "no. of nights", "night", "room nights", "晚数", "住宿晚数", "入住晚数"],
+    "justification": ["justification", "reason", "business reason", "explanation", "理由", "业务理由", "原因"],
 }
 
-VAGUE_DESCRIPTIONS = {"misc", "miscellaneous", "other", "others", "various", "expense", "n/a", "na", "-", "sundry"}
+VAGUE_DESCRIPTIONS = {"misc", "miscellaneous", "other", "others", "various", "expense", "n/a", "na", "-", "sundry",
+                      "其他", "杂费", "费用", "无"}
 
 
 # --------------------------------------------------------------------------
@@ -39,11 +50,32 @@ VAGUE_DESCRIPTIONS = {"misc", "miscellaneous", "other", "others", "various", "ex
 def load_expenses(file_bytes: bytes, filename: str) -> pd.DataFrame:
     import io
 
-    if filename.lower().endswith((".xlsx", ".xls")):
-        df = pd.read_excel(io.BytesIO(file_bytes))
+    name = filename.lower()
+    if name.endswith((".xlsx", ".xls")):
+        # .xls (Excel 97-2003) needs the xlrd engine; .xlsx uses openpyxl
+        df = pd.read_excel(io.BytesIO(file_bytes), engine="xlrd" if name.endswith(".xls") else None)
     else:
-        df = pd.read_csv(io.BytesIO(file_bytes))
+        df = None
+        # UTF-8 (incl. BOM), then GB18030 (superset of GBK, used by Chinese Excel), then Big5 / Latin-1
+        for enc in ("utf-8-sig", "gb18030", "big5", "latin-1"):
+            try:
+                df = pd.read_csv(io.BytesIO(file_bytes), encoding=enc)
+                break
+            except UnicodeDecodeError:
+                continue
     return standardize(df)
+
+
+def _is_cjk(s: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" for ch in s)
+
+
+def _parse_dates(col: pd.Series) -> pd.Series:
+    """Day-first parsing (HK / mainland convention): 07/10/2026 -> 7 Oct 2026.
+    ISO dates (2026-10-07) and real Excel date cells are unaffected."""
+    if pd.api.types.is_datetime64_any_dtype(col):
+        return col
+    return pd.to_datetime(col.astype("string").str.strip(), errors="coerce", dayfirst=True, format="mixed")
 
 
 def standardize(df: pd.DataFrame) -> pd.DataFrame:
@@ -54,6 +86,15 @@ def standardize(df: pd.DataFrame) -> pd.DataFrame:
             if s in lower_map and lower_map[s] not in rename:
                 rename[lower_map[s]] = std
                 break
+    # second pass for Chinese headers with extra words, e.g. "金额（港币）", "消费日期(年/月/日)"
+    for std, syns in COLUMN_SYNONYMS.items():
+        if std in rename.values():
+            continue
+        for s in sorted((x for x in syns if _is_cjk(x)), key=len, reverse=True):
+            hit = next((orig for low, orig in lower_map.items() if s in low and orig not in rename), None)
+            if hit is not None:
+                rename[hit] = std
+                break
     df = df.rename(columns=rename).copy()
     for col in COLUMN_SYNONYMS:
         if col not in df.columns:
@@ -62,7 +103,7 @@ def standardize(df: pd.DataFrame) -> pd.DataFrame:
         df["claim_id"] = [f"C{i + 1:04d}" for i in range(len(df))]
     df["amount"] = pd.to_numeric(df["amount"].astype(str).str.replace(r"[^\d.\-]", "", regex=True), errors="coerce")
     for c in ("date", "submission_date"):
-        df[c] = pd.to_datetime(df[c], errors="coerce")
+        df[c] = _parse_dates(df[c])
     for c in ("attendees", "nights"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     for c in ("receipt", "preapproved"):
@@ -78,9 +119,9 @@ def _to_bool(v) -> Optional[bool]:
     if isinstance(v, bool):
         return v
     s = str(v).strip().lower()
-    if s in {"y", "yes", "true", "1", "t", "attached"}:
+    if s in {"y", "yes", "true", "1", "1.0", "t", "attached", "是", "有", "已附", "已审批", "√", "✓"}:
         return True
-    if s in {"n", "no", "false", "0", "f", "missing", "none"}:
+    if s in {"n", "no", "false", "0", "0.0", "f", "missing", "none", "否", "无", "没有", "未附", "未审批", "×", "✗"}:
         return False
     return None
 
@@ -97,7 +138,8 @@ def find_category_rule(category: str, description: str, rules: Dict) -> Optional
             return c
     for c in rules["categories"]:
         aliases = [a.strip().lower() for a in str(c.get("aliases", "")).split(",") if a.strip()]
-        if any(a == cat or re.search(rf"\b{re.escape(a)}\b", cat) for a in aliases):
+        # Chinese has no word boundaries, so CJK aliases match as substrings ("午餐费" contains "午餐")
+        if any(a == cat or (a in cat if _is_cjk(a) else re.search(rf"\b{re.escape(a)}\b", cat)) for a in aliases):
             return c
     return None
 
@@ -203,7 +245,7 @@ def evaluate(df: pd.DataFrame, rules: Dict, heuristics: bool = True) -> pd.DataF
         # -------- heuristics (anomaly detection beyond the written policy)
         if heuristics:
             d = (r.description or "").strip().lower()
-            if not d or d in VAGUE_DESCRIPTIONS or len(d) < 4:
+            if not d or d in VAGUE_DESCRIPTIONS or len(d) < (2 if _is_cjk(d) else 4):
                 add(i, MANUAL, "Description", "Description missing or too vague to verify business purpose")
 
     # -------- aggregate limits (per_day / per_month)

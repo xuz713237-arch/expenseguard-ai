@@ -113,7 +113,31 @@ def make_expenses():
     df.to_excel(OUT / "sample_expenses.xlsx", index=False)
 
 
+CN_HEADERS = {
+    "Claim ID": "报销单号", "Employee": "报销人", "Department": "部门", "Expense Date": "消费日期",
+    "Submission Date": "提交日期", "Category": "费用类别", "Amount (HKD)": "金额（港币）", "Description": "事由",
+    "Receipt": "是否有发票", "Pre-approved": "事前审批", "Attendees": "人数", "Nights": "晚数", "Justification": "理由",
+}
+CN_CATEGORIES = {
+    "Meals": "餐费", "Taxi": "出租车", "Hotel": "酒店住宿", "Airfare": "机票", "Client Entertainment": "客户招待",
+    "Office Supplies": "办公用品", "Mobile Phone": "手机费", "Training": "培训", "Parking": "停车费",
+    "Software Subscription": "软件订阅",
+}
+
+
+def make_expenses_cn():
+    """Chinese-header version of the same claims (dates written day-first, Y/N as 是/否) for upload demos."""
+    df = pd.read_csv(OUT / "sample_expenses.csv", keep_default_na=False)
+    for c in ("Expense Date", "Submission Date"):
+        df[c] = pd.to_datetime(df[c]).dt.strftime("%d/%m/%Y")
+    df["Category"] = df["Category"].map(CN_CATEGORIES).fillna(df["Category"])
+    for c in ("Receipt", "Pre-approved"):
+        df[c] = df[c].map({"Y": "是", "N": "否"}).fillna(df[c])
+    df.rename(columns=CN_HEADERS).to_excel(OUT / "sample_expenses_cn.xlsx", index=False)
+
+
 if __name__ == "__main__":
     make_pdf()
     make_expenses()
+    make_expenses_cn()
     print("Samples written to", OUT)
