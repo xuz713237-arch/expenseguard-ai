@@ -101,7 +101,7 @@ def page_home():
         unsafe_allow_html=True,
     )
     c1, c2, c3 = st.columns(3)
-    c1.markdown("<div class='card'><span class='step'>1 · Upload</span><br>Reimbursement policy (PDF), then <b>photograph receipts or "
+    c1.markdown("<div class='card'><span class='step'>1 · Upload</span><br>Reimbursement policy (PDF), then <b>upload images of receipts or "
                 "claim forms</b> (or upload Excel / CSV). Text is recognised and turned into a claims table.</div>", unsafe_allow_html=True)
     c2.markdown("<div class='card'><span class='step'>2 · Compliance review</span><br>Every claim is checked against the applicable rules and "
                 "automatically <b>approved</b>, <b>rejected</b> or referred for <b>manual review</b>.</div>", unsafe_allow_html=True)
@@ -117,7 +117,7 @@ def page_home():
         st.rerun()
     if b2.button("📜 Load sample policy only"):
         set_policy((SAMPLES / "sample_policy.pdf").read_bytes(), "sample_policy.pdf")
-        ss.flash = "Sample policy loaded. Now add claims below, e.g. by photographing receipts."
+        ss.flash = "Sample policy loaded. Now add claims below, e.g. by uploading receipt images."
         st.rerun()
     if ss.flash:
         st.success(ss.flash)
@@ -144,7 +144,7 @@ def page_home():
     with right:
         st.subheader("🧾 Current expense claims")
         if ss.expenses is None or ss.expenses.empty:
-            st.info("No claims yet. Add them below by **photographing receipts / claim forms** or uploading a spreadsheet.")
+            st.info("No claims yet. Add them below by **uploading receipt / claim-form images** or a spreadsheet.")
         else:
             st.caption(f"**{ss.expenses_name}** · {len(ss.expenses)} claims")
             show = ss.expenses.drop(columns=[c for c in ss.expenses.columns if ss.expenses[c].isna().all()])
@@ -155,11 +155,9 @@ def page_home():
 
     st.divider()
     st.subheader("➕ Add expense claims")
-    tab_photo, tab_cam, tab_file = st.tabs(["📷 Upload receipt / claim-form photos", "📸 Take a photo", "📄 Excel / CSV"])
+    tab_photo, tab_file = st.tabs(["🧾 Upload receipts / vouchers", "📄 Excel / CSV"])
     with tab_photo:
         photo_tab()
-    with tab_cam:
-        camera_tab()
     with tab_file:
         file_tab()
     if ss.ocr_results:
@@ -191,8 +189,8 @@ def ocr_options():
 
 
 def photo_tab():
-    st.caption("Photograph a **receipt / invoice** (one claim) or a filled-in **expense claim form** with a table "
-               "(one claim per row). Chinese and English are both supported. On a phone, the upload button also offers the camera.")
+    st.caption("Upload images or scans of **receipts / invoices** (one claim each) or a filled-in **expense claim form** "
+               "with a table (one claim per row). Chinese and English are both supported.")
     ocr_options()
     files = st.file_uploader("Receipt or claim-form images", type=["jpg", "jpeg", "png", "webp"],
                              accept_multiple_files=True, key="img_upl")
@@ -202,23 +200,11 @@ def photo_tab():
             if f.name not in ss.ocr_done:
                 recognise_and_store(f.getvalue(), f.name)
         st.rerun()
-    if b2.button("🧪 Try 4 sample photos"):
+    if b2.button("🧪 Try 4 sample images"):
         for p in sorted((SAMPLES / "receipts").glob("*.jpg")):
             if p.name not in ss.ocr_done:
                 recognise_and_store(p.read_bytes(), p.name)
         st.rerun()
-
-
-def camera_tab():
-    st.caption("Uses this device's camera. Hold the receipt flat, fill the frame, avoid glare.")
-    ocr_options_cam = st.toggle("Open camera", key="cam_on")
-    if ocr_options_cam:
-        shot = st.camera_input("Take a photo of the receipt or claim form")
-        if shot is not None:
-            key = f"camera-{hash(shot.getvalue())}"
-            if key not in ss.ocr_done and st.button("🔍 Recognise this photo", type="primary"):
-                recognise_and_store(shot.getvalue(), key)
-                st.rerun()
 
 
 def file_tab():
@@ -241,7 +227,7 @@ def file_tab():
 
 
 def ocr_review_panel():
-    st.markdown("#### 🔎 Recognised from photos — check and correct before adding")
+    st.markdown("#### 🔎 Recognised from receipt images — check and correct before adding")
     for k, item in enumerate(ss.ocr_results):
         res = item["result"]
         n = len(item["rows"])
@@ -288,11 +274,11 @@ def ocr_review_panel():
     if c1.button("➕ Add to claims", type="primary"):
         new = standardize(edited.copy())
         ss.expenses = new if ss.expenses is None else pd.concat([ss.expenses, new], ignore_index=True)
-        ss.expenses_name = "photos" if ss.expenses_name in ("", "photos") else f"{ss.expenses_name} + photos"
-        finish_ocr(f"Added {len(new)} claims from photos.")
+        ss.expenses_name = "receipt images" if ss.expenses_name in ("", "receipt images") else f"{ss.expenses_name} + receipt images"
+        finish_ocr(f"Added {len(new)} claims from receipt images.")
     if c2.button("Replace all claims"):
-        ss.expenses, ss.expenses_name, ss.overrides = standardize(edited.copy()), "photos", {}
-        finish_ocr(f"Claims replaced with {len(edited)} rows from photos.")
+        ss.expenses, ss.expenses_name, ss.overrides = standardize(edited.copy()), "receipt images", {}
+        finish_ocr(f"Claims replaced with {len(edited)} rows from receipt images.")
     if c3.button("Discard"):
         finish_ocr("")
 
