@@ -1,6 +1,11 @@
+# 本机的 Python 虚拟环境（很大，别人可以自己重建）
 .venv/
+# Python 运行时自动生成的缓存
 __pycache__/
 *.pyc
+# 本机工具的配置
 .claude/
+# macOS 系统文件
 .DS_Store
+# 存放 API key 等密钥的文件，绝不能上传
 .streamlit/secrets.toml
