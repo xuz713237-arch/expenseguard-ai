@@ -12,8 +12,9 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from engine.compliance import APPROVED, MANUAL, REJECTED, evaluate, load_expenses, summary
+from engine.compliance import APPROVED, MANUAL, REJECTED, evaluate, load_expenses, standardize, summary
 from engine.llm import LLMConfig
+from engine.receipt_ocr import prepare_image, recognise, to_expense_rows
 from engine.policy import LIMIT_BASES, extract_rules, normalize_rules, pdf_to_text, rules_to_json
 from engine.report import build_html, build_markdown, html_to_pdf, llm_summary, template_summary
 from engine.stress_test import run_stress_test
@@ -42,7 +43,7 @@ ss = st.session_state
 for key, default in {
     "policy_text": "", "policy_name": "", "rules": None, "rules_method": "", "expenses": None,
     "expenses_name": "", "review": None, "overrides": {}, "stress": None, "report_summary": "",
-    "model": "gpt-4o-mini", "flash": "",
+    "model": "gpt-4o-mini", "flash": "", "ocr_results": [], "ocr_done": set(), "img_counter": 1,
 }.items():
     ss.setdefault(key, default)
 
@@ -100,18 +101,23 @@ def page_home():
         unsafe_allow_html=True,
     )
     c1, c2, c3 = st.columns(3)
-    c1.markdown("<div class='card'><span class='step'>1 · Upload</span><br>Reimbursement policy (PDF) and expense records (Excel / CSV). "
-                "Policy clauses are converted into structured JSON rules.</div>", unsafe_allow_html=True)
+    c1.markdown("<div class='card'><span class='step'>1 · Upload</span><br>Reimbursement policy (PDF), then <b>photograph receipts or "
+                "claim forms</b> (or upload Excel / CSV). Text is recognised and turned into a claims table.</div>", unsafe_allow_html=True)
     c2.markdown("<div class='card'><span class='step'>2 · Compliance review</span><br>Every claim is checked against the applicable rules and "
                 "automatically <b>approved</b>, <b>rejected</b> or referred for <b>manual review</b>.</div>", unsafe_allow_html=True)
     c3.markdown("<div class='card'><span class='step'>3 · Policy stress test</span><br>Dozens of hypothetical boundary and exception scenarios expose "
                 "policy weaknesses, summarised in a downloadable assessment report.</div>", unsafe_allow_html=True)
     st.write("")
 
-    if st.button("✨ Load sample data (demo policy + 47 claims)", type="primary"):
+    b1, b2, _ = st.columns([1.7, 1.3, 1.4])
+    if b1.button("✨ Load sample data (demo policy + 47 claims)", type="primary"):
         set_policy((SAMPLES / "sample_policy.pdf").read_bytes(), "sample_policy.pdf")
         set_expenses((SAMPLES / "sample_expenses.csv").read_bytes(), "sample_expenses.csv")
         ss.flash = "Sample data loaded. Continue to **Policy Rules**, **Compliance Review** or **Policy Stress Test** in the sidebar."
+        st.rerun()
+    if b2.button("📜 Load sample policy only"):
+        set_policy((SAMPLES / "sample_policy.pdf").read_bytes(), "sample_policy.pdf")
+        ss.flash = "Sample policy loaded. Now add claims below, e.g. by photographing receipts."
         st.rerun()
     if ss.flash:
         st.success(ss.flash)
@@ -136,27 +142,166 @@ def page_home():
                 ss.review = ss.stress = None
                 st.rerun()
     with right:
-        st.subheader("🧾 Expense records")
-        f = st.file_uploader("Upload expenses (Excel or CSV)", type=["csv", "xlsx", "xls"], key="exp_upl")
-        if f is not None and f.name != ss.expenses_name:
-            set_expenses(f.getvalue(), f.name)
-            st.rerun()
-        if ss.expenses is not None:
+        st.subheader("🧾 Current expense claims")
+        if ss.expenses is None or ss.expenses.empty:
+            st.info("No claims yet. Add them below by **photographing receipts / claim forms** or uploading a spreadsheet.")
+        else:
             st.caption(f"**{ss.expenses_name}** · {len(ss.expenses)} claims")
-            st.dataframe(ss.expenses.drop(columns=[c for c in ss.expenses.columns if ss.expenses[c].isna().all()]).head(50),
-                         use_container_width=True, height=260)
-        with st.expander("Expected columns"):
-            st.markdown(
-                "Column names are matched flexibly. Recognised fields: **Claim ID, Employee, Department, Expense Date, "
-                "Submission Date, Category, Amount, Description, Receipt (Y/N), Pre-approved (Y/N), Attendees, Nights, "
-                "Justification**. Only *Category*, *Amount* and *Expense Date* are essential.\n\n"
-                "- Chinese headers work too (类别 / 金额 / 消费日期 / 是否有发票 / 事由 …), and Chinese category names "
-                "such as 午餐费, 出租车, 酒店 are mapped to policy categories.\n"
-                "- Formats: .xlsx, .xls, CSV in UTF-8 or GBK. Only the first sheet is read; headers must be in row 1.\n"
-                "- Dates are read **day-first**: `07/10/2026` = 7 Oct 2026. ISO `2026-10-07` is always safe.\n"
-                "- Yes/No columns accept Y/N, Yes/No, TRUE/FALSE, 1/0, 是/否, 有/无."
-            )
-            st.download_button("Download CSV template", (SAMPLES / "sample_expenses.csv").read_bytes(), "expense_template.csv")
+            show = ss.expenses.drop(columns=[c for c in ss.expenses.columns if ss.expenses[c].isna().all()])
+            st.dataframe(show.head(200), use_container_width=True, height=260)
+            if st.button("🗑️ Clear all claims"):
+                ss.expenses, ss.expenses_name, ss.review, ss.stress, ss.overrides = None, "", None, None, {}
+                st.rerun()
+
+    st.divider()
+    st.subheader("➕ Add expense claims")
+    tab_photo, tab_cam, tab_file = st.tabs(["📷 Upload receipt / claim-form photos", "📸 Take a photo", "📄 Excel / CSV"])
+    with tab_photo:
+        photo_tab()
+    with tab_cam:
+        camera_tab()
+    with tab_file:
+        file_tab()
+    if ss.ocr_results:
+        ocr_review_panel()
+
+
+# ---------------------------------------------------------------------------
+# Photo recognition (receipts & claim forms)
+# ---------------------------------------------------------------------------
+def recognise_and_store(data: bytes, name: str):
+    use_llm = ss.get("ocr_use_llm", False)
+    with st.spinner(f"Reading {name}…"):
+        res = recognise(data, name, llm_cfg(), use_llm)
+    thumb, _ = prepare_image(data, max_side=900)
+    rows = to_expense_rows(res, ss.img_counter, ss.get("ocr_employee", ""), ss.get("ocr_department", ""))
+    ss.img_counter += len(rows)
+    ss.ocr_results.append({"name": name, "image": thumb, "result": res, "rows": rows})
+    ss.ocr_done.add(name)
+
+
+def ocr_options():
+    c1, c2, c3 = st.columns([1, 1, 1.4])
+    c1.text_input("Employee (if not on the document)", key="ocr_employee")
+    c2.text_input("Department", key="ocr_department")
+    cfg = llm_cfg()
+    c3.checkbox("Use AI vision model", key="ocr_use_llm", disabled=not cfg.enabled,
+                help="Needs an API key for a vision model (e.g. gpt-4o-mini, qwen-vl) in the sidebar. "
+                     "Without it, the built-in OCR engine runs on the server for free.")
+
+
+def photo_tab():
+    st.caption("Photograph a **receipt / invoice** (one claim) or a filled-in **expense claim form** with a table "
+               "(one claim per row). Chinese and English are both supported. On a phone, the upload button also offers the camera.")
+    ocr_options()
+    files = st.file_uploader("Receipt or claim-form images", type=["jpg", "jpeg", "png", "webp"],
+                             accept_multiple_files=True, key="img_upl")
+    b1, b2, _ = st.columns([1, 1.3, 2])
+    if b1.button("🔍 Recognise", type="primary", disabled=not files):
+        for f in files:
+            if f.name not in ss.ocr_done:
+                recognise_and_store(f.getvalue(), f.name)
+        st.rerun()
+    if b2.button("🧪 Try 4 sample photos"):
+        for p in sorted((SAMPLES / "receipts").glob("*.jpg")):
+            if p.name not in ss.ocr_done:
+                recognise_and_store(p.read_bytes(), p.name)
+        st.rerun()
+
+
+def camera_tab():
+    st.caption("Uses this device's camera. Hold the receipt flat, fill the frame, avoid glare.")
+    ocr_options_cam = st.toggle("Open camera", key="cam_on")
+    if ocr_options_cam:
+        shot = st.camera_input("Take a photo of the receipt or claim form")
+        if shot is not None:
+            key = f"camera-{hash(shot.getvalue())}"
+            if key not in ss.ocr_done and st.button("🔍 Recognise this photo", type="primary"):
+                recognise_and_store(shot.getvalue(), key)
+                st.rerun()
+
+
+def file_tab():
+    f = st.file_uploader("Upload expenses (Excel or CSV)", type=["csv", "xlsx", "xls"], key="exp_upl")
+    if f is not None and f.name != ss.expenses_name:
+        set_expenses(f.getvalue(), f.name)
+        st.rerun()
+    with st.expander("Expected columns"):
+        st.markdown(
+            "Column names are matched flexibly. Recognised fields: **Claim ID, Employee, Department, Expense Date, "
+            "Submission Date, Category, Amount, Description, Receipt (Y/N), Pre-approved (Y/N), Attendees, Nights, "
+            "Justification**. Only *Category*, *Amount* and *Expense Date* are essential.\n\n"
+            "- Chinese headers work too (类别 / 金额 / 消费日期 / 是否有发票 / 事由 …), and Chinese category names "
+            "such as 午餐费, 出租车, 酒店 are mapped to policy categories.\n"
+            "- Formats: .xlsx, .xls, CSV in UTF-8 or GBK. Only the first sheet is read; headers must be in row 1.\n"
+            "- Dates are read **day-first**: `07/10/2026` = 7 Oct 2026. ISO `2026-10-07` is always safe.\n"
+            "- Yes/No columns accept Y/N, Yes/No, TRUE/FALSE, 1/0, 是/否, 有/无."
+        )
+        st.download_button("Download CSV template", (SAMPLES / "sample_expenses.csv").read_bytes(), "expense_template.csv")
+
+
+def ocr_review_panel():
+    st.markdown("#### 🔎 Recognised from photos — check and correct before adding")
+    for k, item in enumerate(ss.ocr_results):
+        res = item["result"]
+        n = len(item["rows"])
+        title = f"{item['name']} · {res['layout']} · {n} claim{'s' if n != 1 else ''} · {res['method']}"
+        with st.expander(title, expanded=False):
+            a, b = st.columns([1, 1.3])
+            a.image(item["image"], use_container_width=True)
+            with b:
+                if res.get("form_total") is not None:
+                    s = item["rows"]["amount"].sum()
+                    ok = abs(s - res["form_total"]) < 0.01
+                    (st.success if ok else st.warning)(
+                        f"Line items sum to {s:,.2f}; form total reads {res['form_total']:,.2f}"
+                        + ("" if ok else " — please check the amounts."))
+                if res.get("currency") and ss.rules and res["currency"] != ss.rules.get("currency"):
+                    st.warning(f"Receipt currency looks like {res['currency']}, policy currency is {ss.rules['currency']}. "
+                               "Amounts are not converted.")
+                st.caption("Text read from the image")
+                st.text(res.get("raw_text", "")[:3000])
+
+    table = pd.concat([i["rows"] for i in ss.ocr_results], ignore_index=True)
+    table["date"] = pd.to_datetime(table["date"], errors="coerce")
+    table["submission_date"] = pd.to_datetime(table["submission_date"], errors="coerce")
+    table["receipt"] = table["receipt"].map({True: "Yes", False: "No"}).fillna("")
+    table["preapproved"] = table["preapproved"].map({True: "Yes", False: "No"}).fillna("")
+    cats = sorted({c["category"] for c in (ss.rules or {}).get("categories", [])})
+    edited = st.data_editor(
+        table, num_rows="dynamic", use_container_width=True, hide_index=True, key=f"ocr_editor_{ss.img_counter}",
+        column_config={
+            "claim_id": st.column_config.TextColumn("Claim ID"),
+            "date": st.column_config.DateColumn("Expense date", format="YYYY-MM-DD"),
+            "submission_date": st.column_config.DateColumn("Submitted", format="YYYY-MM-DD"),
+            "category": st.column_config.TextColumn("Category", help="Policy categories: " + ", ".join(cats) if cats else None),
+            "amount": st.column_config.NumberColumn("Amount", format="%.2f"),
+            "description": st.column_config.TextColumn("Description", width="medium"),
+            "receipt": st.column_config.SelectboxColumn("Receipt", options=["Yes", "No", ""]),
+            "preapproved": st.column_config.SelectboxColumn("Pre-approved", options=["Yes", "No", ""]),
+            "attendees": st.column_config.NumberColumn("Attendees", format="%d"),
+            "nights": st.column_config.NumberColumn("Nights", format="%d"),
+            "source": st.column_config.TextColumn("From image", disabled=True),
+        },
+    )
+    c1, c2, c3, _ = st.columns([1.2, 1.2, 1, 2])
+    if c1.button("➕ Add to claims", type="primary"):
+        new = standardize(edited.copy())
+        ss.expenses = new if ss.expenses is None else pd.concat([ss.expenses, new], ignore_index=True)
+        ss.expenses_name = "photos" if ss.expenses_name in ("", "photos") else f"{ss.expenses_name} + photos"
+        finish_ocr(f"Added {len(new)} claims from photos.")
+    if c2.button("Replace all claims"):
+        ss.expenses, ss.expenses_name, ss.overrides = standardize(edited.copy()), "photos", {}
+        finish_ocr(f"Claims replaced with {len(edited)} rows from photos.")
+    if c3.button("Discard"):
+        finish_ocr("")
+
+
+def finish_ocr(msg: str):
+    ss.ocr_results, ss.ocr_done = [], set()
+    ss.review = ss.stress = None
+    ss.flash = msg + (" Go to **Compliance Review** to check them." if msg else "")
+    st.rerun()
 
 
 # ---------------------------------------------------------------------------

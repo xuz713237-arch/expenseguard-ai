@@ -154,7 +154,7 @@ def fmt(v: float, rules: Dict) -> str:
 def evaluate(df: pd.DataFrame, rules: Dict, heuristics: bool = True) -> pd.DataFrame:
     """Evaluate all claims. `heuristics=False` checks the written policy only
     (no duplicate/split/vague-description detection) – used by the stress test."""
-    df = standardize(df) if "receipt" not in df.columns else df.copy()
+    df = standardize(df)  # idempotent; also cleans rows added from photos or the editor
     df = df.reset_index(drop=True)
     findings: List[List[Dict]] = [[] for _ in range(len(df))]
 
@@ -276,10 +276,24 @@ def _stem(w: str) -> str:
     return w[:-1] if len(w) > 3 and w.endswith("s") else w
 
 
+# Chinese equivalents of common English prohibited-item keywords, so an English policy
+# still catches Chinese claim descriptions (e.g. "traffic fines" -> 交通罚款).
+PROHIBITED_ZH = {
+    "fine": ["罚款", "罚单", "罚金"], "spa": ["水疗", "按摩", "spa"], "alcohol": ["酒水", "洋酒", "啤酒", "红酒", "白酒"],
+    "gift card": ["礼品卡", "购物卡", "礼券"], "minibar": ["迷你吧"], "gym": ["健身"], "tobacco": ["香烟", "烟草"],
+}
+
+
 def _mentions(text: str, item: str) -> bool:
-    """True when every word of a prohibited item (singular/plural-insensitive) appears in the text."""
+    """True when every word of a prohibited item (singular/plural-insensitive) appears in the text.
+    Chinese items match as substrings; English items also match their Chinese equivalents."""
+    item_low = item.lower()
+    if _is_cjk(item_low):
+        return item_low in text
+    if any(k in item_low and any(z in text for z in zh) for k, zh in PROHIBITED_ZH.items()):
+        return True
     words = {_stem(w) for w in re.findall(r"[a-z]+", text)}
-    need = [_stem(w) for w in re.findall(r"[a-z]+", item.lower())]
+    need = [_stem(w) for w in re.findall(r"[a-z]+", item_low)]
     return bool(need) and all(w in words for w in need)
 
 
