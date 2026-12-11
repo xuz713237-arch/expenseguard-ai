@@ -33,9 +33,9 @@ st.markdown(  # 插入一段 CSS 样式
 .hero {padding:1.4rem 1.6rem;border-radius:14px;background:linear-gradient(120deg,#0b3b60,#1570ef);color:white;margin-bottom:1rem}
 .hero h1 {color:white;margin:0;font-size:2rem} .hero p {margin:.3rem 0 0;opacity:.9}
 .card {border:1px solid rgba(128,128,128,.25);border-radius:12px;padding:1rem 1.2rem;height:100%}
-.step {font-weight:700;color:#1570ef}
+.step {font-weight:700;color:#1570ef} [data-testid="stToolbar"], [data-testid="stMainMenu"], #MainMenu, .stAppDeployButton {display:none !important;}
 </style>
-""",  # 上面是 CSS：页面上边距、彩色标签、蓝色横幅、卡片等样式
+""",  # 上面是 CSS：页面上边距、彩色标签、蓝色横幅、卡片等样式；最后一条隐藏右上角的工具栏（Fork、GitHub 图标、⋮ 菜单）
     unsafe_allow_html=True,  # 允许插入 HTML / CSS
 )  # 插入结束
 
